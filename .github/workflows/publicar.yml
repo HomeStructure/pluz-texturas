@@ -1,0 +1,43 @@
+# テクスチャを ambientCG から取り、目録を作って GitHub Pages に載せる。
+# 手で動かす（Actions → publicar → Run workflow。「試しに作る数」に 3 などを入れると少しだけ作る）。
+name: publicar
+on:
+  workflow_dispatch:
+    inputs:
+      limite:
+        description: '試しに作る数（0＝全部）'
+        default: '0'
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  gerar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pillow
+      - run: python scripts/gerar.py site
+        env:
+          LIMITE: ${{ github.event.inputs.limite || '0' }}
+      - run: du -sh site && cat site/faltas.txt
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  publicar:
+    needs: gerar
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
