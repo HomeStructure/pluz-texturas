@@ -16,12 +16,13 @@ from PIL import Image
 HESTIA = 'https://engdennylsonsantos-cloud.github.io/Hestia/texturas/catalogo.json'
 AMBIENT = 'https://ambientcg.com/get?file={id}_1K-JPG.zip'
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else 'site')
+TMP = os.environ.get('RUNNER_TEMP', '/tmp')  # zip の置き場（メモリに全部持たない）
 LIMITE = int(os.environ.get('LIMITE', '0'))  # 試しに少しだけ作る時の数（0＝全部）
 UA = {'User-Agent': 'PLUZ-texturas/1.0 (+https://github.com/HomeStructure/pluz-texturas)'}
 LADO, COLUNAS = 128, 16  # サムネイルの大きさと並べる数
 
 
-def baixar(url, tentativas=3):
+def baixar(url, tentativas=6):
     for t in range(tentativas):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r:
@@ -30,7 +31,7 @@ def baixar(url, tentativas=3):
             if t == tentativas - 1:
                 raise
             print(f'  やり直し（{e}）', flush=True)
-            time.sleep(5 * (t + 1))
+            time.sleep(10 * (t + 1))
 
 
 def salvar(img, caminho, q):
@@ -46,14 +47,32 @@ def main():
     itens_h = hestia['itens'][: LIMITE or None]
     print(f'目録：{len(itens_h)} 種類', flush=True)
     itens, faltas, miniaturas = [], [], []
+    zips = {}
+    pendentes = [h['id'] for h in itens_h]
+    for rodada in range(3):  # 取れなかった物は、少し待ってから最後にもう一度
+        falhou = []
+        for tid in pendentes:
+            try:
+                dados = baixar(AMBIENT.format(id=tid))
+                zips[tid] = os.path.join(TMP, f'{tid}.zip')
+                with open(zips[tid], 'wb') as f:
+                    f.write(dados)
+                print(f'取った {tid}（{len(dados) // 1024} KB）', flush=True)
+            except Exception as e:  # noqa: BLE001
+                falhou.append(tid)
+                print(f'取れない {tid}（{e}）', flush=True)
+            time.sleep(0.5)  # ambientCG にやさしく
+        pendentes = falhou
+        if not pendentes:
+            break
+        time.sleep(60)
+    for tid in pendentes:
+        faltas.append(f'{tid}: zip が取れない')
     for n, h in enumerate(itens_h, 1):
         tid = h['id']
-        try:
-            z = zipfile.ZipFile(io.BytesIO(baixar(AMBIENT.format(id=tid))))
-        except Exception as e:  # noqa: BLE001
-            faltas.append(f'{tid}: zip が取れない（{e}）')
-            print(f'[{n}] {tid}：zip が取れない', flush=True)
+        if tid not in zips:
             continue
+        z = zipfile.ZipFile(zips.pop(tid))
         nomes = {x.lower(): x for x in z.namelist()}
         def achar(fim):
             for k, v in nomes.items():
@@ -83,7 +102,6 @@ def main():
         item = {'id': tid, 'nome': h.get('nome', tid), 'categoria': h.get('categoria', ''), 'bytes': total, 'mapas': mapas, 'hashes': hashes, 'icone': len(miniaturas) - 1}
         itens.append(item)
         print(f'[{n}/{len(itens_h)}] {tid} {total // 1024} KB', flush=True)
-        time.sleep(0.3)  # ambientCG にやさしく
 
     # サムネイルの一覧画像
     linhas = (len(miniaturas) + COLUNAS - 1) // COLUNAS
